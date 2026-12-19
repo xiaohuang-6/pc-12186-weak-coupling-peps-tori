@@ -1,0 +1,78 @@
+{
+  "problem_id": "PC-012186",
+  "problem_no": 12186,
+  "title": "Polynomial-bond translation-invariant PEPS approximation on square tori in the weak-coupling regime",
+  "result_type": "partial_resolution",
+  "claim": "Self-contained theorem proving unique ground state, uniform gap >= Delta_0/2, and polynomial-bond (C L^p, error <= L^{-a}, strictly translation-invariant for L >= L_0, with p -> 0 as lambda_0 -> 0) PEPS approximations on L x L square tori T_L for arbitrary weak finite-range Hermitian (possibly frustrated/complex) perturbations of gapped finite-range diagonal Hamiltonians satisfying H_0 |z> >= Delta_0 |{v : z_v != 0}| |z>, with flint.arb-certified explicit constants.",
+  "does_not_resolve": "Arbitrary strongly interacting (non-perturbative) gapped Hamiltonians on square tori; efficient classical computation of the tensors.",
+  "prior_issue_check": {
+    "github_search_PC_12186": 0,
+    "github_search_012186": 0,
+    "accepted_json_present": false,
+    "commons_contributions_present": false
+  },
+  "certified_highlights": {
+    "high_field_tfim_long_a1": {
+      "q": 2,
+      "R0": 0,
+      "r0": 2,
+      "M1": 5,
+      "lambda0_over_Delta0_lower_bound": "1.0083e-22",
+      "gap_over_Delta0_lower_bound": "0.645577",
+      "p_upper_bound": "2.933873",
+      "C1_upper_bound": "586.71",
+      "L0": 10
+    },
+    "low_field_b_pos_tfim_long_a1": {
+      "q": 2,
+      "R0": 1,
+      "r0": 1,
+      "M1": 1,
+      "Delta0": "2b",
+      "lambda0_over_Delta0_lower_bound": "3.3387e-12",
+      "gap_over_Delta0_lower_bound": "0.645577",
+      "p_upper_bound": "2.933873",
+      "C1_upper_bound": "586.71",
+      "L0": 10
+    },
+    "sublinear_p_example_tau_extra_60": {
+      "q": 2,
+      "R0": 0,
+      "r0": 2,
+      "M1": 5,
+      "lambda0_over_Delta0_lower_bound": "2.1162e-75",
+      "p_upper_bound": "0.236934",
+      "C1_upper_bound": "109.85",
+      "L0": 5
+    }
+  },
+  "verification": {
+    "command": "python3 -B verify.py",
+    "exit_code": 0,
+    "status": "PASS",
+    "output_file": "check_output.txt",
+    "penrose_graphs_checked": 85,
+    "active_cube_open_max_err": 1.2174002125499814e-17,
+    "active_cube_periodic_trace_err": 2.2204471104323857e-16,
+    "ring_L6_K2_TI_PEPS_max_err": 1.831026719408895e-15,
+    "torus_T3_K1_TI_PEPS_max_err": 5.551115123125783e-16
+  },
+  "files": [
+    "proof.md",
+    "verify.py",
+    "log.md",
+    "README.md",
+    "candidate.json",
+    "check_output.txt"
+  ],
+  "references_opened": [
+    "https://arxiv.org/abs/1903.09439",
+    "https://github.com/openai/math/blob/main/preprints/Polynomial-PEPS-approximation-of-gapped-square-grid-ground-states-September-24-2026/paper.pdf",
+    "https://github.com/openai/math/blob/main/preprints/A-two-dimensional-area-law-from-a-global-spectral-gap-September-24-2026/paper.pdf",
+    "https://arxiv.org/abs/math-ph/0412040",
+    "https://arxiv.org/abs/1406.2973",
+    "https://arxiv.org/abs/2611.17936",
+    "https://arxiv.org/abs/math-ph/0304003",
+    "https://arxiv.org/abs/math-ph/0605041"
+  ]
+}
