@@ -22,6 +22,14 @@ Verifies:
    (b) low-field b>0 ferromagnetic 2D transverse+longitudinal Ising (R0=1),
    (c) frustrated non-stoquastic nearest-neighbor (X_u X_v, X_u Y_v, Y_v)
        perturbation of gapped on-site H0 (R0=0).
+8. Exact spatial translation covariance test (Lemma 3(5) and Lemma 5(1)): constructs a
+   strictly translation-invariant chiral complex-Hermitian perturbation V with a
+   non-covariant decomposition (moving site 0's term onto bond {0,1}), confirms that
+   raw polymer weights break covariance, and verifies that the translation-averaged
+   labelled decomposition (multiplicity L*M1, norm lambda/L in 1D) preserves V,
+   cancels L in the Lemma 3 threshold, restores exact covariance of w_T^open (C_3, T=2),
+   w_T^per (C_2, T=3), and M_1 (C_4, T=1, including disconnected pairs), matches
+   scipy.linalg.expm, and obeys |w(gamma)| <= e^{-mu1 |gamma|} with unchanged mu1.
 """
 
 from __future__ import annotations
@@ -1312,6 +1320,415 @@ def verify_3x3_torus_models() -> dict:
     return out
 
 
+def verify_translation_covariance() -> dict:
+    """Verify Lemma 3(5) and Lemma 5(1) spatial covariance via translation averaging.
+
+    Constructs strictly translation-invariant, chiral, complex-Hermitian Hamiltonians
+    H = H_0 + V whose given decomposition {v_b} breaks translation covariance by moving
+    site 0's single-site term onto the adjacent bond {0, 1}. Confirms:
+    - the non-covariant decomposition breaks covariance of w_T^open, w_T^per, and M_1;
+    - the translation-averaged labelled decomposition (r, b) -> L^{-1} U_r v_b U_r^dagger
+      on 1D periodic rings (multiplicity L * M1, norm lambda / L; exact analogue of
+      L^2 * M1, lambda / L^2 on T_L) preserves V, cancels L in the Lemma 3 condition
+      2 * M1_tilde * tau * eps_tilde * exp(tau * r0) = 2 * M1 * tau * eps * exp(tau * r0) <= 1,
+      restores exact covariance of w_T^open (C_3, T=2), w_T^per (C_2, T=3), and
+      M_1 (C_4, T=1, with disconnected pairs {0},{2} and {1},{3}), reproduces
+      scipy.linalg.expm identically, and satisfies |w(gamma)| <= e^{-mu1 |gamma|}.
+    """
+    _, X, Y, Z = pauli_mats()
+
+    def shift_bits(z: int, n: int, theta: int) -> int:
+        # (theta(z))_v = z_{v - theta mod n}, site v at bit position (n - 1 - v)
+        out = 0
+        for v in range(n):
+            src = (v - theta) % n
+            bit = (z >> (n - 1 - src)) & 1
+            out |= bit << (n - 1 - v)
+        return out
+
+    def shift_op(op: np.ndarray, n: int, theta: int) -> np.ndarray:
+        dim = 1 << n
+        perm = [shift_bits(z, n, theta) for z in range(dim)]
+        inv_perm = [0] * dim
+        for z, pz in enumerate(perm):
+            inv_perm[pz] = z
+        return op[np.ix_(inv_perm, inv_perm)]
+
+    def shift_set(S: frozenset[int], n: int, theta: int) -> frozenset[int]:
+        return frozenset((v + theta) % n for v in S)
+
+    def shift_poly(poly: frozenset[tuple[int, int]], n: int, theta: int) -> frozenset[tuple[int, int]]:
+        return frozenset(((v + theta) % n, m) for v, m in poly)
+
+    def translate_avg(terms: list[tuple[frozenset[int], np.ndarray]], n: int):
+        out = []
+        for r in range(n):
+            for S, op in terms:
+                out.append((shift_set(S, n, r), shift_op(op, n, r) / n))
+        return out
+
+    def max_vertex_mult(terms: list[tuple[frozenset[int], np.ndarray]], n: int) -> int:
+        return max(sum(1 for S, _ in terms if v in S) for v in range(n))
+
+    def slice_matrix_generic(
+        gm: frozenset[int],
+        zin: dict[int, int],
+        zout: dict[int, int],
+        n: int,
+        E0_diag: np.ndarray,
+        v_terms: list[tuple[frozenset[int], np.ndarray]],
+        tau: float,
+    ) -> complex:
+        sites = sorted(gm)
+        k = len(sites)
+        dim = 1 << k
+        idx_map = [
+            sum(((a >> (k - 1 - pos)) & 1) << (n - 1 - s) for pos, s in enumerate(sites))
+            for a in range(dim)
+        ]
+        h0_loc = np.diag([E0_diag[full] for full in idx_map]).astype(complex)
+        avail = [(S, op[np.ix_(idx_map, idx_map)]) for S, op in v_terms if S.issubset(gm)]
+        in_idx = sum(zin[s] << (k - 1 - pos) for pos, s in enumerate(sites))
+        out_idx = sum(zout[s] << (k - 1 - pos) for pos, s in enumerate(sites))
+        must_hit = [s for s in sites if zin[s] == 0 and zout[s] == 0]
+        total = 0j
+        for r in range(len(must_hit) + 1):
+            for U in itertools.combinations(must_hit, r):
+                U_set = set(U)
+                v_sum = np.zeros((dim, dim), dtype=complex)
+                for S, loc in avail:
+                    if not (S & U_set):
+                        v_sum += loc
+                total += ((-1) ** r) * la.expm(-tau * (h0_loc + v_sum))[out_idx, in_idx]
+        return total
+
+    def enum_polymers(n: int, T: int, adj_fn) -> list[frozenset[tuple[int, int]]]:
+        cubes = [(u, m) for m in range(T) for u in range(n)]
+        polys = []
+        for mask in range(1, 1 << len(cubes)):
+            S = [cubes[i] for i in range(len(cubes)) if (mask >> i) & 1]
+            vis = {S[0]}
+            dq = deque([S[0]])
+            while dq:
+                x = dq.popleft()
+                for y in S:
+                    if y not in vis and adj_fn(x, y):
+                        vis.add(y)
+                        dq.append(y)
+            if len(vis) == len(S):
+                polys.append(frozenset(S))
+        return polys
+
+    def poly_weight_open(
+        gamma: frozenset[tuple[int, int]],
+        z_top: dict[int, int],
+        n: int,
+        T: int,
+        E0_diag: np.ndarray,
+        v_terms: list[tuple[frozenset[int], np.ndarray]],
+        tau: float,
+    ) -> complex:
+        slices = [frozenset(u for u, m in gamma if m == mm) for mm in range(T)]
+        internal = [(mm, u) for mm in range(1, T) for u in sorted(slices[mm - 1] & slices[mm])]
+        total = 0j
+        for vals in itertools.product([0, 1], repeat=len(internal)):
+            bd = dict(zip(internal, vals))
+            prod = 1.0 + 0j
+            for mm in range(T):
+                gm = slices[mm]
+                if not gm:
+                    continue
+                zin = {u: (0 if mm == 0 else bd.get((mm, u), 0)) for u in gm}
+                zout = {u: (z_top[u] if mm == T - 1 else bd.get((mm + 1, u), 0)) for u in gm}
+                prod *= slice_matrix_generic(gm, zin, zout, n, E0_diag, v_terms, tau)
+                if prod == 0:
+                    break
+            total += prod
+        return total
+
+    def poly_weight_per(
+        gamma: frozenset[tuple[int, int]],
+        n: int,
+        T: int,
+        E0_diag: np.ndarray,
+        v_terms: list[tuple[frozenset[int], np.ndarray]],
+        tau: float,
+    ) -> complex:
+        slices = [frozenset(u for u, m in gamma if m == mm) for mm in range(T)]
+        internal = [(mm, u) for mm in range(T) for u in sorted(slices[(mm - 1) % T] & slices[mm])]
+        total = 0j
+        for vals in itertools.product([0, 1], repeat=len(internal)):
+            bd = dict(zip(internal, vals))
+            prod = 1.0 + 0j
+            for mm in range(T):
+                gm = slices[mm]
+                if not gm:
+                    continue
+                zin = {u: bd.get((mm, u), 0) for u in gm}
+                zout = {u: bd.get(((mm + 1) % T, u), 0) for u in gm}
+                prod *= slice_matrix_generic(gm, zin, zout, n, E0_diag, v_terms, tau)
+                if prod == 0:
+                    break
+            total += prod
+        return total
+
+    # Case 1: C_3, T=2 open amplitudes with non-covariant singleton-to-bond move
+    tau = 2.0
+    mu1 = tau - math.log(2.0) - 1.0
+    assert mu1 > 0
+    eps = 0.001
+    r0 = 2
+
+    n3, T2 = 3, 2
+    H0_3 = sum(0.5 * (np.eye(8) - kron_op(n3, {v: Z})) for v in range(n3))
+    E0_3 = np.real(np.diag(H0_3))
+    # Move site 0's single-site term onto bond {0, 1}, keeping sites 1 and 2 as singletons
+    v_terms_3_noncov = [
+        (frozenset([0, 1]), eps * kron_op(n3, {0: 0.6 * X + 0.3 * Y})),
+        (frozenset([1]), eps * kron_op(n3, {1: 0.6 * X + 0.3 * Y})),
+        (frozenset([2]), eps * kron_op(n3, {2: 0.6 * X + 0.3 * Y})),
+    ] + [
+        (
+            frozenset([v, (v + 1) % n3]),
+            eps * 0.5 * (kron_op(n3, {v: X, (v + 1) % n3: X}) + 0.4 * kron_op(n3, {v: X, (v + 1) % n3: Y})),
+        )
+        for v in range(n3)
+    ]
+    V_3 = sum(op for _, op in v_terms_3_noncov)
+    assert np.allclose(V_3, V_3.conj().T)
+    for theta in range(n3):
+        assert np.allclose(shift_op(H0_3, n3, theta), H0_3, atol=1e-15)
+        assert np.allclose(shift_op(V_3, n3, theta), V_3, atol=1e-15)
+    v_terms_3_avg = translate_avg(v_terms_3_noncov, n3)
+    assert np.allclose(sum(op for _, op in v_terms_3_avg), V_3, atol=1e-15)
+    M1_3 = max_vertex_mult(v_terms_3_noncov, n3)
+    M1_3_avg = max_vertex_mult(v_terms_3_avg, n3)
+    M1_3_bound = n3 * M1_3
+    lam_3 = max(float(np.linalg.norm(op, 2)) for _, op in v_terms_3_noncov)
+    lam_3_avg = max(float(np.linalg.norm(op, 2)) for _, op in v_terms_3_avg)
+    assert M1_3 == 4 and M1_3_avg <= M1_3_bound
+    assert abs(lam_3_avg - lam_3 / n3) < 1e-15
+    assert tau * lam_3 <= 1.0 and 2.0 * M1_3 * tau * lam_3 * math.exp(tau * r0) <= 1.0
+    assert tau * lam_3_avg <= 1.0 and abs(M1_3_bound * lam_3_avg - M1_3 * lam_3) < 1e-15
+
+    def adj_c3_open(c1, c2):
+        u, m1 = c1
+        v, m2 = c2
+        return (m1 == m2 and u != v) or (u == v and abs(m1 - m2) == 1)
+
+    polys_3 = enum_polymers(n3, T2, adj_c3_open)
+    pw3_nc = {}
+    pw3_avg = {}
+    max_ratio_3 = 0.0
+    for z in range(1 << n3):
+        zb = {u: (z >> (n3 - 1 - u)) & 1 for u in range(n3)}
+        for p in polys_3:
+            pw3_nc[(p, z)] = poly_weight_open(p, zb, n3, T2, E0_3, v_terms_3_noncov, tau)
+            val = poly_weight_open(p, zb, n3, T2, E0_3, v_terms_3_avg, tau)
+            pw3_avg[(p, z)] = val
+            ratio = abs(val) / math.exp(-mu1 * len(p))
+            max_ratio_3 = max(max_ratio_3, ratio)
+            assert ratio <= 1.0 + 1e-12
+
+    max_cov_err_3_nc = max(
+        abs(pw3_nc[(shift_poly(p, n3, th), shift_bits(z, n3, th))] - pw3_nc[(p, z)])
+        for p in polys_3 for z in range(1 << n3) for th in (1, 2)
+    )
+    max_cov_err_3_avg = max(
+        abs(pw3_avg[(shift_poly(p, n3, th), shift_bits(z, n3, th))] - pw3_avg[(p, z)])
+        for p in polys_3 for z in range(1 << n3) for th in (1, 2)
+    )
+    assert max_cov_err_3_nc > 1e-4, max_cov_err_3_nc
+    assert max_cov_err_3_avg < 1e-14, max_cov_err_3_avg
+
+    U3_exact = la.expm(-T2 * tau * (H0_3 + V_3))
+    max_amp_err_3 = 0.0
+    for z in range(1 << n3):
+        must_top = {(u, T2 - 1) for u in range(n3) if (z >> (n3 - 1 - u)) & 1}
+
+        def rec3(idx, chosen, covered, prod):
+            if idx == len(polys_3):
+                return prod if must_top.issubset(covered) else 0j
+            res = rec3(idx + 1, chosen, covered, prod)
+            p = polys_3[idx]
+            w = pw3_avg[(p, z)]
+            if w != 0 and all(not any(c1 == c2 or adj_c3_open(c1, c2) for c1 in p for c2 in c) for c in chosen):
+                res += rec3(idx + 1, chosen + [p], covered | p, prod * w)
+            return res
+
+        err = abs(rec3(0, [], set(), 1.0 + 0j) - U3_exact[z, 0])
+        max_amp_err_3 = max(max_amp_err_3, err)
+        assert err < 1e-14
+
+    # Case 2: C_2, T=3 periodic trace with non-covariant singleton-to-bond move
+    n2, T3 = 2, 3
+    H0_2 = 0.5 * (np.eye(4) - kron_op(2, {0: Z})) + 0.5 * (np.eye(4) - kron_op(2, {1: Z}))
+    E0_2 = np.real(np.diag(H0_2))
+    v_terms_2_noncov = [
+        (frozenset([0, 1]), eps * kron_op(2, {0: 0.6 * X + 0.3 * Y})),
+        (frozenset([1]), eps * kron_op(2, {1: 0.6 * X + 0.3 * Y})),
+        (frozenset([0, 1]), eps * 0.4 * kron_op(2, {0: X, 1: Y})),
+        (frozenset([0, 1]), eps * 0.4 * kron_op(2, {0: Y, 1: X})),
+    ]
+    V_2 = sum(op for _, op in v_terms_2_noncov)
+    assert np.allclose(V_2, V_2.conj().T)
+    assert np.allclose(shift_op(V_2, n2, 1), V_2, atol=1e-15)
+    v_terms_2_avg = translate_avg(v_terms_2_noncov, n2)
+    assert np.allclose(sum(op for _, op in v_terms_2_avg), V_2, atol=1e-15)
+    M1_2 = max_vertex_mult(v_terms_2_noncov, n2)
+    M1_2_avg = max_vertex_mult(v_terms_2_avg, n2)
+    M1_2_bound = n2 * M1_2
+    lam_2 = max(float(np.linalg.norm(op, 2)) for _, op in v_terms_2_noncov)
+    assert M1_2 == 4 and M1_2_avg <= M1_2_bound
+    assert tau * lam_2 <= 1.0 and 2.0 * M1_2 * tau * lam_2 * math.exp(tau * r0) <= 1.0
+
+    def adj_c2_per(c1, c2):
+        u, m1 = c1
+        v, m2 = c2
+        return (m1 == m2 and u != v) or (u == v and (m1 - m2) % T3 in (1, T3 - 1))
+
+    polys_2 = enum_polymers(n2, T3, adj_c2_per)
+    pw2_nc = {p: poly_weight_per(p, n2, T3, E0_2, v_terms_2_noncov, tau) for p in polys_2}
+    pw2_avg = {p: poly_weight_per(p, n2, T3, E0_2, v_terms_2_avg, tau) for p in polys_2}
+    max_ratio_2 = max(abs(val) / math.exp(-mu1 * len(p)) for p, val in pw2_avg.items())
+    assert max_ratio_2 <= 1.0 + 1e-12
+    max_cov_err_2_nc = max(abs(pw2_nc[shift_poly(p, n2, 1)] - pw2_nc[p]) for p in polys_2)
+    max_cov_err_2_avg = max(abs(pw2_avg[shift_poly(p, n2, 1)] - pw2_avg[p]) for p in polys_2)
+    assert max_cov_err_2_nc > 1e-7, max_cov_err_2_nc
+    assert max_cov_err_2_avg < 1e-14, max_cov_err_2_avg
+
+    tr2_exact = np.trace(la.expm(-T3 * tau * (H0_2 + V_2)))
+
+    def rec2(idx, chosen, prod):
+        if idx == len(polys_2):
+            return prod
+        res = rec2(idx + 1, chosen, prod)
+        p = polys_2[idx]
+        w = pw2_avg[p]
+        if w != 0 and all(not any(c1 == c2 or adj_c2_per(c1, c2) for c1 in p for c2 in c) for c in chosen):
+            res += rec2(idx + 1, chosen + [p], prod * w)
+        return res
+
+    tr2_err = abs(rec2(0, [], 1.0 + 0j) - tr2_exact)
+    assert tr2_err < 1e-14
+
+    # Case 3: C_4, T=1 exact Lemma 5(1) spatial polymer weights M_1(Z; z_Z)
+    # (includes disconnected compatible pairs {0},{2} and {1},{3}; P_0 is empty so Xi_0(1)=1)
+    n4, T1 = 4, 1
+    H0_4 = sum(0.5 * (np.eye(16) - kron_op(n4, {v: Z})) for v in range(n4))
+    E0_4 = np.real(np.diag(H0_4))
+    v_terms_4_noncov = [
+        (frozenset([0, 1]), eps * kron_op(n4, {0: 0.6 * X + 0.3 * Y})),
+        (frozenset([1]), eps * kron_op(n4, {1: 0.6 * X + 0.3 * Y})),
+        (frozenset([2]), eps * kron_op(n4, {2: 0.6 * X + 0.3 * Y})),
+        (frozenset([3]), eps * kron_op(n4, {3: 0.6 * X + 0.3 * Y})),
+    ] + [
+        (
+            frozenset([v, (v + 1) % n4]),
+            eps * 0.5 * (kron_op(n4, {v: X, (v + 1) % n4: X}) + 0.4 * kron_op(n4, {v: X, (v + 1) % n4: Y})),
+        )
+        for v in range(n4)
+    ]
+    V_4 = sum(op for _, op in v_terms_4_noncov)
+    assert np.allclose(V_4, V_4.conj().T)
+    for theta in range(n4):
+        assert np.allclose(shift_op(V_4, n4, theta), V_4, atol=1e-15)
+    v_terms_4_avg = translate_avg(v_terms_4_noncov, n4)
+    assert np.allclose(sum(op for _, op in v_terms_4_avg), V_4, atol=1e-15)
+    M1_4 = max_vertex_mult(v_terms_4_noncov, n4)
+    M1_4_avg = max_vertex_mult(v_terms_4_avg, n4)
+    M1_4_bound = n4 * M1_4
+    lam_4 = max(float(np.linalg.norm(op, 2)) for _, op in v_terms_4_noncov)
+    lam_4_avg = max(float(np.linalg.norm(op, 2)) for _, op in v_terms_4_avg)
+    assert M1_4 == 4 and M1_4_avg <= M1_4_bound
+    assert abs(lam_4_avg - lam_4 / n4) < 1e-15
+    assert tau * lam_4 <= 1.0 and 2.0 * M1_4 * tau * lam_4 * math.exp(tau * r0) <= 1.0
+
+    def dist_c4(u, v):
+        return min((u - v) % n4, (v - u) % n4)
+
+    def adj_c4_open(c1, c2):
+        return c1[1] == c2[1] and dist_c4(c1[0], c2[0]) == 1
+
+    polys_4 = enum_polymers(n4, T1, adj_c4_open)  # 13 connected subsets of C_4
+    assert len(polys_4) == 13
+    M1_nc = {}
+    M1_avg = {}
+    max_ratio_4 = 0.0
+    for z in range(1 << n4):
+        zb = {u: (z >> (n4 - 1 - u)) & 1 for u in range(n4)}
+        for p in polys_4:
+            M1_nc[(p, z)] = poly_weight_open(p, zb, n4, T1, E0_4, v_terms_4_noncov, tau)
+            val = poly_weight_open(p, zb, n4, T1, E0_4, v_terms_4_avg, tau)
+            M1_avg[(p, z)] = val
+            ratio = abs(val) / math.exp(-mu1 * len(p))
+            max_ratio_4 = max(max_ratio_4, ratio)
+            assert ratio <= 1.0 + 1e-12
+    max_cov_err_4_nc = max(
+        abs(M1_nc[(shift_poly(p, n4, th), shift_bits(z, n4, th))] - M1_nc[(p, z)])
+        for p in polys_4 for z in range(1 << n4) for th in (1, 2, 3)
+    )
+    max_cov_err_4_avg = max(
+        abs(M1_avg[(shift_poly(p, n4, th), shift_bits(z, n4, th))] - M1_avg[(p, z)])
+        for p in polys_4 for z in range(1 << n4) for th in (1, 2, 3)
+    )
+    assert max_cov_err_4_nc > 1e-4, max_cov_err_4_nc
+    assert max_cov_err_4_avg < 1e-14, max_cov_err_4_avg
+
+    U4_exact = la.expm(-T1 * tau * (H0_4 + V_4))
+    max_amp_err_4 = 0.0
+    for z in range(1 << n4):
+        must_top = {(u, 0) for u in range(n4) if (z >> (n4 - 1 - u)) & 1}
+
+        def rec4(idx, chosen, covered, prod):
+            if idx == len(polys_4):
+                return prod if must_top.issubset(covered) else 0j
+            res = rec4(idx + 1, chosen, covered, prod)
+            p = polys_4[idx]
+            w = M1_avg[(p, z)]
+            if w != 0 and all(dist_c4(u1, u2) > 1 for u1, _ in p for c in chosen for u2, _ in c):
+                res += rec4(idx + 1, chosen + [p], covered | p, prod * w)
+            return res
+
+        err = abs(rec4(0, [], set(), 1.0 + 0j) - U4_exact[z, 0])
+        max_amp_err_4 = max(max_amp_err_4, err)
+        assert err < 1e-14
+
+    return {
+        "tau": tau,
+        "mu1": round(mu1, 6),
+        "C3_T2_open": {
+            "M1_orig": M1_3,
+            "M1_avg": M1_3_avg,
+            "M1_avg_bound": M1_3_bound,
+            "M1_lambda_product_check": float(abs(M1_3_bound * lam_3_avg - M1_3 * lam_3)),
+            "noncov_max_shift_err": float(max_cov_err_3_nc),
+            "avg_max_shift_err": float(max_cov_err_3_avg),
+            "avg_max_open_amp_err": float(max_amp_err_3),
+            "avg_max_single_poly_ratio": float(max_ratio_3),
+        },
+        "C2_T3_periodic": {
+            "M1_orig": M1_2,
+            "M1_avg": M1_2_avg,
+            "M1_avg_bound": M1_2_bound,
+            "noncov_max_shift_err": float(max_cov_err_2_nc),
+            "avg_max_shift_err": float(max_cov_err_2_avg),
+            "avg_trace_err": float(tr2_err),
+            "avg_max_single_poly_ratio": float(max_ratio_2),
+        },
+        "C4_T1_M1_spatial": {
+            "spatial_polymers": len(polys_4),
+            "M1_orig": M1_4,
+            "M1_avg": M1_4_avg,
+            "M1_avg_bound": M1_4_bound,
+            "noncov_max_shift_err": float(max_cov_err_4_nc),
+            "avg_max_shift_err": float(max_cov_err_4_avg),
+            "avg_max_f1_err": float(max_amp_err_4),
+            "avg_max_single_poly_ratio": float(max_ratio_4),
+        },
+    }
+
+
 def main() -> None:
     cases = [
         certify_constants("TFIM_long_high_field", q=2, R0=0, r0=2, M1=5, Delta0_num=1, Delta0_den=1, a_num=1, a_den=1),
@@ -1326,6 +1743,7 @@ def main() -> None:
     factor = verify_active_cube_factorization()
     peps = verify_peps_construction()
     models = verify_3x3_torus_models()
+    cov = verify_translation_covariance()
 
     summary = {
         "status": "PASS",
@@ -1337,6 +1755,7 @@ def main() -> None:
         "active_cube_factorization": factor,
         "peps_construction": peps,
         "torus_3x3_models": models,
+        "translation_covariance": cov,
     }
     print(json.dumps(summary, separators=(",", ":")))
 

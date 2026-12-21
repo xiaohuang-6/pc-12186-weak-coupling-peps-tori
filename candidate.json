@@ -3,7 +3,7 @@
   "problem_no": 12186,
   "title": "Polynomial-bond translation-invariant PEPS approximation on square tori in the weak-coupling regime",
   "result_type": "partial_resolution",
-  "claim": "Self-contained theorem proving unique ground state, uniform gap >= Delta_0/2, and polynomial-bond (C L^p, error <= L^{-a}, strictly translation-invariant for L >= L_0, with p -> 0 as lambda_0 -> 0) PEPS approximations on L x L square tori T_L for arbitrary weak finite-range Hermitian (possibly frustrated/complex) perturbations of gapped finite-range diagonal Hamiltonians satisfying H_0 |z> >= Delta_0 |{v : z_v != 0}| |z>, with flint.arb-certified explicit constants.",
+  "claim": "Self-contained theorem proving unique ground state, uniform gap >= Delta_0/2, and polynomial-bond (C L^p, error <= L^{-a}, strictly translation-invariant for L >= L_0 without assuming covariance of the given decompositions, with p -> 0 as lambda_0 -> 0) PEPS approximations on L x L square tori T_L for arbitrary weak finite-range Hermitian (possibly frustrated/complex) perturbations of gapped finite-range diagonal Hamiltonians satisfying H_0 |z> >= Delta_0 |{v : z_v != 0}| |z>, with flint.arb-certified explicit constants.",
   "does_not_resolve": "Arbitrary strongly interacting (non-perturbative) gapped Hamiltonians on square tori; efficient classical computation of the tensors.",
   "prior_issue_check": {
     "github_search_PC_12186": 0,
